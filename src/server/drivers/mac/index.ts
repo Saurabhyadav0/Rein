@@ -207,6 +207,17 @@ export class MacInputInjector {
 		this.gamepad.injectGamepadAxis(axis, ax, ay)
 	}
 
+	// Diagnostics
+
+	/**
+	 * Reports whether the platform devices this driver depends on were actually
+	 * created. `MacGamepad` needs Input Monitoring permission and is otherwise a
+	 * silent no-op, so its state is what the host status probe reports.
+	 */
+	getInputHealth(): { ok: boolean; error?: string } {
+		return this.gamepad.getHealth()
+	}
+
 	// Lifecycle
 
 	destroy(): void {

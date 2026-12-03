@@ -498,8 +498,14 @@ export function probeInputInjector(forceRefresh = false): {
 		} else if (plat === "darwin") {
 			const { MacInputInjector } = require("./drivers/mac")
 			const injector = new MacInputInjector()
+			// Creating the injector never throws when a device is unavailable, so
+			// ask the driver whether its devices really came up.
+			const driverHealth: { ok: boolean; error?: string } =
+				typeof injector.getInputHealth === "function"
+					? injector.getInputHealth()
+					: { ok: true }
 			injector.destroy?.()
-			result = { ok: true }
+			result = driverHealth
 		} else {
 			result = { ok: false, error: `Unsupported platform: ${plat}` }
 		}

@@ -118,10 +118,15 @@ function buildDeviceProperties(): unknown {
 export class MacGamepad {
 	private device: unknown = null
 	private available = false
+	private initError: string | null = null
 	private report = Buffer.alloc(9, 0)
 	private buttons = 0
 	constructor() {
-		if (!ensureFunctions()) return
+		if (!ensureFunctions()) {
+			this.initError =
+				"The virtual gamepad is unavailable: IOKit/CoreFoundation could not be loaded."
+			return
+		}
 
 		try {
 			const props = buildDeviceProperties()
@@ -129,6 +134,8 @@ export class MacGamepad {
 				console.warn(
 					"[MacGamepad] Failed to build device properties dictionary",
 				)
+				this.initError =
+					"The virtual gamepad is unavailable: device properties could not be created."
 				return
 			}
 
@@ -140,6 +147,8 @@ export class MacGamepad {
 					"[MacGamepad] IOHIDUserDeviceCreate() returned null — " +
 						"ensure the process has Input Monitoring permission",
 				)
+				this.initError =
+					"The virtual gamepad is unavailable: grant the host app Input Monitoring permission (System Settings → Privacy & Security → Input Monitoring)."
 				return
 			}
 
@@ -153,7 +162,26 @@ export class MacGamepad {
 			)
 		} catch (err) {
 			console.warn("[MacGamepad] Initialization error:", err)
+			this.initError = `The virtual gamepad is unavailable: ${
+				err instanceof Error ? err.message : String(err)
+			}`
 		}
+	}
+
+	/** Whether the virtual HID device was created successfully. */
+	isAvailable(): boolean {
+		return this.available
+	}
+
+	/**
+	 * Reports gamepad availability so the host status probe can surface a
+	 * device that silently failed to initialise instead of claiming health.
+	 */
+	getHealth(): { ok: boolean; error?: string } {
+		if (this.available) return { ok: true }
+		const error =
+			this.initError ?? "The virtual gamepad is unavailable on this host."
+		return { ok: false, error }
 	}
 
 	injectGamepadButton(button: string, isDown: boolean): void {
