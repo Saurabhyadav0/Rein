@@ -49,19 +49,28 @@ interface TrackedContact {
 	x: number
 	y: number
 	state: "down" | "move" | "up"
+	lastSeen: number
 }
 interface PinchState {
 	contactIds: [number, number]
 	lastSpread: number
 }
 const PINCH_SCROLL_SCALE = 0.05
+// A gesture that has delivered nothing for this long is assumed to have lost
+// its tail (client slept, tab backgrounded, connection dropped mid-gesture).
+const CONTACT_STALE_MS = 1_000
 
 export class MacTouch {
 	private activeContacts = new Map<number, TrackedContact>()
 	private pinch: PinchState | null = null
+	private lastTouchAt = 0
 
 	injectTouch(contacts: TouchContact[]): void {
 		if (contacts.length === 0) return
+
+		const now = Date.now()
+		const quietMs = now - this.lastTouchAt
+		this.lastTouchAt = now
 
 		const downs: TouchContact[] = []
 		const moves: TouchContact[] = []
@@ -73,8 +82,8 @@ export class MacTouch {
 			else ups.push(c)
 		}
 
-		this.processDowns(downs)
-		this.processMoves(moves)
+		this.processDowns(downs, now, quietMs)
+		this.processMoves(moves, now)
 		this.processUps(ups)
 	}
 
@@ -89,9 +98,15 @@ export class MacTouch {
 
 	// Lifecycle
 
-	private processDowns(downs: TouchContact[]): void {
+	private processDowns(
+		downs: TouchContact[],
+		now: number,
+		quietMs: number,
+	): void {
+		if (downs.length > 0) this.dropStaleContacts(quietMs)
+
 		for (const c of downs) {
-			this.activeContacts.set(c.id, { ...c })
+			this.activeContacts.set(c.id, { ...c, lastSeen: now })
 		}
 
 		const active = this.activeContacts.size
@@ -114,7 +129,7 @@ export class MacTouch {
 		}
 	}
 
-	private processMoves(moves: TouchContact[]): void {
+	private processMoves(moves: TouchContact[], now: number): void {
 		for (const c of moves) {
 			const prev = this.activeContacts.get(c.id)
 			const active = this.activeContacts.size
@@ -126,8 +141,30 @@ export class MacTouch {
 				this.handleTwoFingerMove(c, prev)
 			}
 
-			this.activeContacts.set(c.id, { ...c })
+			this.activeContacts.set(c.id, { ...c, lastSeen: now })
 		}
+	}
+
+	/**
+	 * Drops contacts the client left behind by losing their "up" event. A new
+	 * touch that arrives after the stream went quiet starts a fresh gesture, so
+	 * it is not interpreted as an extra finger next to a phantom contact.
+	 */
+	private dropStaleContacts(quietMs: number): void {
+		if (quietMs <= CONTACT_STALE_MS || this.activeContacts.size === 0) return
+		console.warn(
+			`[MacTouch] Dropping ${this.activeContacts.size} stale touch contact(s) — the "up" event was never delivered`,
+		)
+		this.releaseHeldButton()
+		this.activeContacts.clear()
+		this.pinch = null
+	}
+
+	// Posts a mouse-up only when a single-finger press is still logically held.
+	private releaseHeldButton(): void {
+		if (this.pinch || this.activeContacts.size !== 1) return
+		const held = [...this.activeContacts.values()][0]
+		postMouse(kCGEventLeftMouseUp, held.x, held.y, kCGMouseButtonLeft)
 	}
 
 	private processUps(ups: TouchContact[]): void {
